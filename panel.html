@@ -119,6 +119,15 @@
   .gstack > div:first-child { border-radius: 4px 0 0 4px; }
   .gstack > div:last-child { border-radius: 0 4px 4px 0; }
   .gstack > div:only-child { border-radius: 4px; }
+  /* Acceso de solo lectura: sin formularios ni acciones. Es solo presentación:
+     quien rechaza las escrituras es la Edge Function. */
+  .aviso-lectura { display: none; font-size: 12px; color: #666; background: #eef4fb; border-radius: 5px; padding: 6px 10px; margin-top: 8px; }
+  body.lectura .aviso-lectura { display: inline-block; }
+  body.lectura :is(#rr-form, #ref-form, #po-form, #settings-form .form-actions),
+  body.lectura button:is([onclick^="crearCodigoPro"], [onclick^="editarReferidor"], [onclick^="editarCodigo"],
+    [onclick^="toggleCodigo"], [onclick^="borrarPago"]),
+  body.lectura p:has(> button[onclick^="nuevoCodigoClinica"]) { display: none !important; }
+  body.lectura #settings-form input { pointer-events: none; background: #f5f5f5; }
 </style>
 </head>
 <body>
@@ -138,6 +147,7 @@
     <h1 style="margin-top:12px;">📊 Antes y Después — Panel</h1>
     <button class="linkbtn" onclick="salir()">Cerrar sesión</button>
   </div>
+  <div class="aviso-lectura">👁 Acceso de solo lectura</div>
   <div id="content"><p style="color:#999; margin-top:20px;">Cargando…</p></div>
 </div>
 
@@ -380,7 +390,7 @@ async function cargar(token) {
   if (r.status === 401) { sesionVencida(); return; }
   if (r.status === 403) {
     sessionStorage.removeItem('panel_token'); // un token válido pero no-admin no se conserva
-    $('login-err').textContent = 'Acceso restringido al administrador.';
+    $('login-err').textContent = 'Esta cuenta no tiene acceso al panel.';
     return;
   }
   const d = await r.json();
@@ -390,6 +400,7 @@ async function cargar(token) {
     return;
   }
   TOKEN = token; DATOS = d; RF_EDIT = null; RR_EDIT = null;
+  document.body.classList.toggle('lectura', !!d.solo_lectura);
 
   $('login').style.display = 'none';
   $('panel').style.display = 'block';
