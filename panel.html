@@ -50,6 +50,15 @@
   .btn:hover { background: #0052a3; }
   .err { color: #ef4444; font-size: 13px; margin-bottom: 10px; min-height: 16px; }
   .linkbtn { background: none; border: none; color: #0066cc; cursor: pointer; font-size: 13px; }
+  #clave { max-width: 460px; font-size: 14px; line-height: 1.5; }
+  #clave p { background: #eef4fb; padding: 12px; border-radius: 6px; margin-bottom: 16px; }
+  #clave label { display: block; font-weight: 500; margin-top: 12px; }
+  #clave input { margin: 4px 0 0; font-size: 16px; }
+  #clave small { color: #555; }
+  #clave button { margin-top: 16px; }
+  #clave button:disabled { opacity: .65; cursor: wait; }
+  #clave [role=status] { color: #ad231c; margin-top: 10px; }
+  #clave [role=status].ok { color: #12663f; }
   /* gestión de códigos */
   .form-card { background: white; border-radius: 8px; padding: 18px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); margin: 12px 0 20px; }
   .form-card h2 { font-size: 15px; font-weight: 600; margin-bottom: 12px; }
@@ -119,7 +128,7 @@
   .gstack > div:first-child { border-radius: 4px 0 0 4px; }
   .gstack > div:last-child { border-radius: 0 4px 4px 0; }
   .gstack > div:only-child { border-radius: 4px; }
-  /* Acceso de solo lectura: sin formularios ni acciones. Es solo presentación:
+  /* Acceso de solo lectura: sin acciones de gestión. Cada persona puede cambiar su propia contraseña. Es solo presentación:
      quien rechaza las escrituras es la Edge Function. */
   .aviso-lectura { display: none; font-size: 12px; color: #666; background: #eef4fb; border-radius: 5px; padding: 6px 10px; margin-top: 8px; }
   body.lectura .aviso-lectura { display: inline-block; }
@@ -366,6 +375,7 @@ async function entrar() {
     $('login-err').textContent = d.error_description || d.msg || 'Login inválido';
     return;
   }
+  $('pw').value = '';
   sessionStorage.setItem('panel_token', d.access_token);
   cargar(d.access_token);
 }
@@ -418,6 +428,7 @@ const PAGINAS = [
   { id: 'referidos', label: '🤝 Referidos', tabs: [['codigos', 'Códigos'], ['canjes', 'Canjes'], ['variables', 'Variables del programa']] },
   { id: 'afiliados', label: '🧑‍💼 Afiliados', tabs: [['afiliados', 'Afiliados'], ['liquidacion', 'Liquidación y pagos'], ['simulador', 'Simulador']] },
   { id: 'pagos', label: '💳 Pagos', tabs: [['eventos', 'Pagos directos'], ['reembolsos', 'Reembolsos y bajas']] },
+  { id: 'cuenta', label: '🔐 Mi cuenta', tabs: [['contrasena', 'Contraseña']] },
 ];
 // Anclas del panel viejo (una sola página larga) → ruta nueva
 const RUTAS_VIEJAS = { metricas: 'resumen/metricas', revenue: 'resumen/revenue',
@@ -448,7 +459,97 @@ function render() {
 }
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
 
+async function cambiarClave(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const { actual, nueva, repetir, guardar } = form.elements;
+  const aviso = form.querySelector('[role=status]');
+  aviso.className = '';
+  aviso.textContent = '';
+  if (guardar.disabled) return;
+  if (nueva.value.length < 8 || !/[a-zA-Z]/.test(nueva.value) || !/[0-9]/.test(nueva.value)) {
+    aviso.textContent = 'Usá al menos 8 caracteres, con letras y números.';
+    return;
+  }
+  if (nueva.value !== repetir.value) {
+    aviso.textContent = 'Las contraseñas nuevas no coinciden.';
+    return;
+  }
+  if (actual.value === nueva.value) {
+    aviso.textContent = 'Elegí una contraseña distinta de la actual.';
+    return;
+  }
+  actual.readOnly = nueva.readOnly = repetir.readOnly = true;
+  guardar.disabled = true;
+  guardar.textContent = 'Guardando…';
+  const password = nueva.value, current_password = actual.value;
+  const headers = { apikey: ANON_KEY, 'Content-Type': 'application/json' };
+  const url = SUPABASE_URL + '/auth/v1/user';
+  const auth = { ...headers, Authorization: 'Bearer ' + TOKEN };
+  try {
+    // Verificar la clave contra el correo de la sesión, sin aceptar otra cuenta.
+    const perfil = await fetch(url, { headers: auth, cache: 'no-store' });
+    if (perfil.status === 401) return sesionVencida();
+    if (!perfil.ok) throw new Error();
+    const user = await perfil.json();
+    if (!user.email || !user.id) throw new Error();
+    if (!form.isConnected) return;
+    const check = await fetch(SUPABASE_URL + '/auth/v1/token?grant_type=password', {
+      method: 'POST', headers, body: JSON.stringify({ email: user.email, password: current_password }),
+    });
+    if (check.status === 429) {
+      aviso.textContent = 'Demasiados intentos. Esperá unos minutos y volvé a probar.';
+      return;
+    }
+    const sesion = await check.json();
+    if (!check.ok || sesion.user?.id !== user.id || !sesion.access_token) {
+      aviso.textContent = 'No pudimos verificar tu contraseña actual. Revisala y volvé a intentar.';
+      return;
+    }
+    if (!form.isConnected) return;
+    const r = await fetch(url, {
+      method: 'PUT', headers: { ...headers, Authorization: 'Bearer ' + sesion.access_token },
+      body: JSON.stringify({ password, current_password }),
+    });
+    if (r.status === 401) return sesionVencida();
+    if (!r.ok) {
+      const error = await r.json();
+      aviso.textContent = error.code === 'weak_password'
+        ? 'Elegí una contraseña más segura y volvé a intentar.'
+        : 'No se pudo actualizar la contraseña. Volvé a intentarlo en unos minutos.';
+      return;
+    }
+    TOKEN = sesion.access_token;
+    sessionStorage.setItem('panel_token', TOKEN);
+    form.reset();
+    aviso.className = 'ok';
+    aviso.textContent = 'Contraseña actualizada. Usá la nueva para entrar al panel y a la app.';
+    if (!form.isConnected) alert(aviso.textContent);
+  } catch {
+    aviso.textContent = 'No pudimos confirmar el cambio. Revisá tu conexión y volvé a intentar.';
+  } finally {
+    actual.readOnly = nueva.readOnly = repetir.readOnly = false;
+    guardar.disabled = false;
+    guardar.textContent = 'Guardar contraseña';
+  }
+}
+
 const VISTAS = {
+  'cuenta/contrasena': () => `
+    <h1>Cambiar contraseña</h1>
+    <form class="form-card" id="clave" method="post" onsubmit="cambiarClave(event)">
+      <p><strong>El panel y la app Antes y Después comparten la misma cuenta.</strong>
+        Si cambiás la contraseña en cualquiera de los dos, la nueva vale para ambos.</p>
+      <label for="actual">Contraseña actual</label>
+      <input id="actual" name="actual" type="password" autocomplete="current-password" required>
+      <label for="nueva">Nueva contraseña</label>
+      <input id="nueva" name="nueva" type="password" autocomplete="new-password" aria-describedby="requisitos" required>
+      <small id="requisitos">Mínimo 8 caracteres, con letras y números.</small>
+      <label for="repetir">Repetí la nueva contraseña</label>
+      <input id="repetir" name="repetir" type="password" autocomplete="new-password" required>
+      <div role="status"></div>
+      <button class="btn" name="guardar" type="submit">Guardar contraseña</button>
+    </form>`,
   'resumen/metricas': (d) => { const g = d.generales; return `
   <div class="ext-links">
     <a href="https://appstoreconnect.apple.com/analytics/app/d30/6790166290/overview" target="_blank" rel="noopener">🍎 App Store · Analytics</a>
